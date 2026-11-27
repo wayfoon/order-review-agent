@@ -1,0 +1,14 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "agent": "agent.graph:graph",
+    "order_review": "agent.review_graph:graph"
+  },
+  "http": {
+    "app": "agent.api:app"
+  },
+  "auth": {
+    "path": "./src/agent/auth.py:auth"
+  },
+  "env": ".env"
+}

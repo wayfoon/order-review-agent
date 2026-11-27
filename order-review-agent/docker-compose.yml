@@ -1,0 +1,60 @@
+# 私有化 / 本地验证用的自托管栈：api + postgres + redis
+# 用法：
+#   langgraph build -t order-review-agent:0.1.0
+#   docker compose up -d
+#   curl http://127.0.0.1:8123/ok
+name: order-review-agent
+
+services:
+  langgraph-redis:
+    image: redis:6
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 1s
+      retries: 5
+
+  langgraph-postgres:
+    image: postgres:16
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - langgraph-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      start_period: 10s
+      timeout: 1s
+      retries: 5
+      interval: 5s
+
+  langgraph-api:
+    image: order-review-agent:0.1.0
+    # 容器内监听 8000，宿主机暴露 8123；写成 8000:8000 会连不上
+    ports:
+      - "8123:8000"
+    depends_on:
+      langgraph-redis:
+        condition: service_healthy
+      langgraph-postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      REDIS_URI: redis://langgraph-redis:6379
+      # 两个变量名都给：新镜像认 POSTGRES_URI，老镜像/文档认 DATABASE_URI
+      POSTGRES_URI: postgres://postgres:postgres@langgraph-postgres:5432/postgres?sslmode=disable
+      DATABASE_URI: postgres://postgres:postgres@langgraph-postgres:5432/postgres?sslmode=disable
+      # 容器内访问宿主机上的模型代理时用这个地址（若 OPENAI_BASE_URL 填的是 127.0.0.1）
+      # OPENAI_BASE_URL: http://host.docker.internal:11434/v1
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+volumes:
+  langgraph-data:

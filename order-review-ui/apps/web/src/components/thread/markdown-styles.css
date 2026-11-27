@@ -1,0 +1,106 @@
+/* ============================================================
+ * Markdown 渲染样式 · 蓝白商务风
+ * 色板取自 blue-white-ppt-style 设计系统：
+ *   主蓝 #1A73E8 / 深蓝 #1452CC / 浅蓝 #E8F0FE / 淡蓝底 #F4F8FD
+ *   分隔线 #DADCE0 / 表格描边 #E8EAED / 正文 #353841 / 次要 #5F6368
+ *
+ * 注意：本文件是**未分层 CSS**，优先级高于 Tailwind utilities，
+ * 因此 .markdown-content 内的颜色/边框/间距一律在此定义，
+ * 组件（markdown-text.tsx）里不要再写对应的颜色类，避免两边打架。
+ * ============================================================ */
+
+/* 行内代码 */
+.markdown-content code:not(pre code) {
+  background-color: rgba(26, 115, 232, 0.08);
+  color: #1452cc;
+  padding: 0.2em 0.4em;
+  border-radius: 3px;
+  font-size: 0.9em;
+}
+
+/* 链接 */
+.markdown-content a {
+  color: #1a73e8;
+  text-decoration: none;
+}
+
+.markdown-content a:hover {
+  text-decoration: underline;
+}
+
+/* 引用块 */
+.markdown-content blockquote {
+  border-left: 4px solid #a8c7fa;
+  background-color: #f4f8fd;
+  padding: 0.6rem 1rem;
+  border-radius: 0 8px 8px 0;
+  color: #5f6368;
+  font-style: normal;
+}
+
+/* ============================================================
+ * 表格：表头实蓝白字、正文深灰、偶数行淡蓝底、首列加粗
+ * 外框与圆角由 markdown-text.tsx 的外层容器负责（overflow-hidden 裁角）
+ * ============================================================ */
+.markdown-content table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: #353841;
+}
+
+/* 表头行：主蓝底 + 白字 */
+.markdown-content thead th {
+  background-color: #1a73e8;
+  color: #ffffff;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-align: left;
+  padding: 10px 14px;
+  border-bottom: 2px solid #1452cc;
+  white-space: nowrap;
+}
+
+/* 正文单元格 */
+.markdown-content tbody td {
+  padding: 10px 14px;
+  border-bottom: 1px solid #e8eaed;
+  vertical-align: top;
+  color: #353841;
+}
+
+/* 斑马纹：淡蓝底 */
+.markdown-content tbody tr:nth-child(even) {
+  background-color: #f4f8fd;
+}
+
+/* 悬停高亮 */
+.markdown-content tbody tr:hover {
+  background-color: #e8f0fe;
+}
+
+/* 末行不画底线 */
+.markdown-content tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* 首列（维度名）加粗 */
+.markdown-content tbody td:first-child {
+  font-weight: 500;
+  color: #1a1a1a;
+}
+
+/* Markdown 对齐语法 */
+.markdown-content th[align="center"],
+.markdown-content td[align="center"] {
+  text-align: center;
+}
+
+.markdown-content th[align="right"],
+.markdown-content td[align="right"] {
+  text-align: right;
+}

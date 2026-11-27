@@ -1,0 +1,137 @@
+# ============================================================================
+# 锋卫 AI 审单 · 一体化仓库
+# 结构：
+#   order-review-agent/   Python 后端（LangGraph Server，本地 .venv 运行）
+#   order-review-ui/      Next.js 前端（pnpm workspace + Turborepo + Tailwind）
+#   docs/images/          README 引用的截图
+# 原则：只提交源码、配置、依赖清单与锁文件
+#       依赖目录、虚拟环境、构建产物、运行态数据、本地密钥一律排除
+# ============================================================================
+
+# ---------- Python 虚拟环境与包管理 ----------
+.venv/
+venv/
+env/
+ENV/
+.python-version
+*.egg-info/
+*.egg
+pip-wheel-metadata/
+
+# ---------- Python 编译与工具缓存 ----------
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.hypothesis/
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+
+# ---------- LangGraph Server 运行态 ----------
+# thread 检查点与 state 落盘目录：删了历史会话就没了，但它是运行数据，不入库
+.langgraph_api/
+.langgraph_api.*/
+langgraph.pid
+
+# 内嵌库与上传原件：运行数据，不入库（首次调用自动重建）
+order-review-agent/data/
+
+# ---------- Node / pnpm 依赖 ----------
+node_modules/
+.pnpm-store/
+.pnp
+.pnp.js
+.yarn/cache
+.yarn/unplugged
+.yarn/install-state.gz
+
+# ---------- 构建产物 ----------
+.next
+.next-*
+.next.*
+out/
+build/
+dist/
+**/dist/
+.turbo/
+*.tsbuildinfo
+next-env.d.ts
+
+# ---------- 测试与覆盖率 ----------
+coverage/
+playwright-report/
+test-results/
+
+# ---------- 浏览器调试产物 ----------
+.playwright-cli/
+
+# 本机调试遗留的页面快照（apps/web 根下 r0.yml、s1.yml、after-fix.yml 等）
+order-review-ui/apps/web/*.yml
+
+# ---------- 环境变量与密钥 ----------
+# 先全排除，再精确放行样例模板
+.env
+.env.*
+!.env.example
+# order-review-agent/config/agent.toml 不忽略：里面是登录开关等交付时需客户
+# 修改的配置，不是密钥。口令只存 sha256 落库，此处明文仅用于首次建管理员。
+
+# ---------- 凭据 ----------
+credentials.json
+*.pem
+*.key
+*.p12
+*.jks
+id_rsa*
+
+# ---------- 本地归档区 ----------
+bak/
+
+# ---------- 日志与临时文件 ----------
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+*.tmp
+*.temp
+*.cache
+
+# ---------- 本地编辑备份 ----------
+# 如 src/agent/bak/*.bak-1723、README.md.bak-1716
+*.bak
+*.bak-*
+*.orig
+*.rej
+*~
+
+# ---------- 压缩包（归档件不入库） ----------
+*.rar
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.tgz
+
+# ---------- 编辑器与操作系统 ----------
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------- 部署 ----------
+.vercel/

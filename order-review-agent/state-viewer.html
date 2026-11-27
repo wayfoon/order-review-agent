@@ -1,0 +1,739 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>LangGraph 本地 State / 图结构 可视化验收</title>
+<style>
+  :root {
+    --bg: #f4f6fa;
+    --card: #ffffff;
+    --line: #dfe4ee;
+    --text: #1c2434;
+    --muted: #6b768c;
+    --blue: #2563eb;
+    --blue-light: #eaf1ff;
+    --green: #0f8a5f;
+    --green-light: #e7f7f0;
+    --amber: #a56a00;
+    --amber-light: #fff5df;
+    --red: #c0392b;
+    --red-light: #fdecea;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  header {
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+    padding: 14px 20px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+  h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  .tag {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 12px;
+    background: var(--green-light);
+    color: var(--green);
+    font-weight: 600;
+  }
+  .spacer { flex: 1; }
+  label { color: var(--muted); font-size: 12px; }
+  input[type=text], select {
+    padding: 6px 9px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font: inherit;
+    font-size: 12px;
+    width: 225px;
+    background: #fff;
+    color: var(--text);
+  }
+  select { width: 160px; }
+  button {
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--text);
+    border-radius: 6px;
+    padding: 6px 12px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--blue); color: var(--blue); }
+  button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+  button.primary:hover { background: #1d4fd7; color: #fff; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  #status { font-size: 12px; color: var(--muted); }
+  #status.ok { color: var(--green); }
+  #status.err { color: var(--red); }
+
+  main {
+    display: grid;
+    grid-template-columns: 330px 1fr;
+    gap: 14px;
+    padding: 14px;
+    align-items: start;
+  }
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .panel-head {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    font-weight: 650;
+    font-size: 13px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+  .panel-body { padding: 12px 14px; }
+  #threads { max-height: calc(100vh - 150px); overflow-y: auto; }
+  .thread {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    cursor: pointer;
+  }
+  .thread:hover { background: #f7f9fd; }
+  .thread.active { background: var(--blue-light); border-left: 3px solid var(--blue); padding-left: 11px; }
+  .thread-id { font-family: Consolas, "Courier New", monospace; font-size: 12px; color: var(--blue); }
+  .thread-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .thread-preview {
+    font-size: 12px;
+    color: var(--text);
+    margin-top: 4px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .empty { padding: 28px 14px; text-align: center; color: var(--muted); font-size: 12px; }
+
+  .tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .tab {
+    border: 0; border-radius: 0; padding: 5px 14px; font-size: 12px;
+    background: #fff; color: var(--muted); font-weight: 600;
+  }
+  .tab + .tab { border-left: 1px solid var(--line); }
+  .tab.active { background: var(--blue); color: #fff; }
+  .tab:hover:not(.active) { color: var(--blue); }
+
+  .facts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .fact {
+    background: #f7f9fd;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 12px;
+  }
+  .fact b { font-weight: 650; color: var(--muted); margin-right: 5px; }
+  .msg { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 10px; overflow: hidden; }
+  .msg-head {
+    padding: 6px 11px;
+    font-size: 12px;
+    font-weight: 650;
+    display: flex;
+    justify-content: space-between;
+    background: #f7f9fd;
+    border-bottom: 1px solid var(--line);
+  }
+  .msg.human .msg-head { background: var(--blue-light); }
+  .msg.ai .msg-head { background: var(--green-light); }
+  .msg.tool .msg-head { background: var(--amber-light); }
+  .msg.system .msg-head { background: var(--red-light); }
+  .msg-body {
+    padding: 10px 12px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 13px;
+    max-height: 320px;
+    overflow-y: auto;
+  }
+  .msg-body code { font-family: Consolas, monospace; }
+  details { margin-top: 12px; font-size: 12px; }
+  summary { cursor: pointer; color: var(--blue); }
+  pre.raw {
+    background: #f7f9fd;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 10px;
+    overflow: auto;
+    max-height: 360px;
+    font: 11px/1.5 Consolas, "Courier New", monospace;
+  }
+  .hint {
+    background: var(--blue-light);
+    border: 1px solid #c7d9ff;
+    border-radius: 6px;
+    padding: 8px 11px;
+    font-size: 12px;
+    color: #244b9c;
+    margin-bottom: 12px;
+  }
+  .graph-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    padding: 10px 12px; margin-bottom: 10px;
+    background: #f7f9fd; border: 1px solid var(--line); border-radius: 8px;
+  }
+  .graph-toolbar label { display: inline-flex; align-items: center; gap: 5px; }
+  .graph-toolbar input[type=checkbox] { width: auto; }
+  #graph-box {
+    border: 1px solid var(--line); border-radius: 8px;
+    overflow: auto; max-height: calc(100vh - 250px);
+    background:
+      radial-gradient(#e4e9f2 1px, transparent 1px) 0 0 / 20px 20px,
+      #fbfcfe;
+  }
+  #graph-box svg { display: block; }
+  .legend {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px;
+    font-size: 11px; color: var(--muted);
+  }
+  .legend i { display: inline-block; width: 22px; height: 0; vertical-align: middle; margin-right: 5px; }
+  .legend .ln { border-top: 2px solid #94a3b8; }
+  .legend .cond { border-top: 2px dashed #a56a00; }
+  .legend .walk { border-top: 3px solid #0f8a5f; }
+  .legend .dot { width: 10px; height: 10px; border-radius: 3px; border: 2px solid #2563eb; background: #eaf1ff; }
+  .legend .dotcur { width: 10px; height: 10px; border-radius: 3px; border: 2px solid #c0392b; background: #fdecea; }
+  @media (max-width: 760px) {
+    main { grid-template-columns: 1fr; }
+    #threads { max-height: 260px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>LangGraph 本地 State / 图结构 可视化验收</h1>
+  <span class="tag">本地 · 不联网 · 无需 LangSmith key</span>
+  <span class="spacer"></span>
+  <label for="api">后端地址</label>
+  <input id="api" type="text" value="http://127.0.0.1:2024">
+  <label for="token">访问令牌</label>
+  <input id="token" type="password" placeholder="strict 模式必填" autocomplete="off">
+  <button id="btn-login">登录</button>
+  <button id="btn-check">健康检查</button>
+  <button id="btn-refresh" class="primary">刷新会话列表</button>
+  <span id="status"></span>
+</header>
+
+<main>
+  <section class="panel">
+    <div class="panel-head"><span>本地 thread 列表</span><span id="count" style="color:var(--muted);font-weight:400"></span></div>
+    <div id="threads"><div class="empty">点右上角「刷新会话列表」加载</div></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <span class="tabs">
+        <button class="tab active" data-view="state" id="tab-state">State / 消息</button>
+        <button class="tab" data-view="graph" id="tab-graph">图结构</button>
+      </span>
+      <span id="selected" style="color:var(--muted);font-weight:400">尚未选择会话</span>
+    </div>
+
+    <div class="panel-body" id="view-state">
+      <div class="hint">验收口径：下方消息与 Agent Chat UI 界面看到的一致 → 同一个 thread 的完整 state 确实落在本地后端（无需 Studio / LangSmith key）。也可以在地址栏带 <code>?threadId=xxx</code> 直接打开。</div>
+      <div id="detail"><div class="empty">从左侧选一个 thread</div></div>
+    </div>
+
+    <div class="panel-body" id="view-graph" style="display:none">
+      <div class="hint">图结构直接读本地 <code>/assistants/&#123;id&#125;/graph</code>，和云端 Studio 看到的是同一份定义。<b>绿色节点</b>=当前会话走过，<b>红色节点</b>=当前停靠点；虚线=条件边，绕行曲线=回环。</div>
+      <div class="graph-toolbar">
+        <label>图 <select id="graph-sel"></select></label>
+        <label><input type="checkbox" id="hl-trace" checked> 高亮当前会话路径</label>
+        <label><input type="checkbox" id="xray"> 展开子图（xray）</label>
+        <button id="btn-graph-refresh">重新加载图</button>
+        <span id="graph-meta" style="color:var(--muted);font-size:11px"></span>
+      </div>
+      <div id="graph-box"><div class="empty">加载图结构中…</div></div>
+      <div class="legend">
+        <span><i class="ln"></i>顺序边</span>
+        <span><i class="cond"></i>条件边</span>
+        <span><i class="walk"></i>当前会话走过</span>
+        <span><i class="dot"></i>普通节点</span>
+        <span><i class="dotcur"></i>当前停靠</span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var apiInput = $("api");
+  var statusEl = $("status");
+  var currentId = null;
+  var currentState = null;
+  var threadMeta = {};
+  var graphList = [];
+  var currentView = "state";
+
+  var NODE_W = 126, NODE_H = 46, COL_W = 162, ROW_H = 92, PAD = 44;
+
+  function apiBase() {
+    return apiInput.value.trim().replace(/\/+$/, "") || "http://127.0.0.1:2024";
+  }
+  // 访问令牌：优先输入框，其次 URL 参数 ?token=xxx，最后 localStorage 里的历史值。
+  // localStorage 只在 http(s) 下可用，file:// 双击打开时用 try/catch 兜住。
+  var TOKEN_KEY = "lg:state-viewer:token";
+  function token() {
+    var v = ($("token") && $("token").value || "").trim();
+    if (!v) {
+      try {
+        var q = new URLSearchParams(location.search).get("token");
+        if (q) v = q.trim();
+      } catch (e) { /* file:// 下 URLSearchParams 仍可用，此处仅兜底 */ }
+    }
+    if (!v) {
+      try { v = (localStorage.getItem(TOKEN_KEY) || "").trim(); } catch (e) { v = ""; }
+    }
+    return v;
+  }
+  function saveToken(v) {
+    try { localStorage.setItem(TOKEN_KEY, v); } catch (e) { /* file:// 下可能失败，忽略 */ }
+  }
+  function setStatus(text, kind) {
+    statusEl.textContent = text;
+    statusEl.className = kind || "";
+  }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function textOf(content) {
+    if (typeof content === "string") return content;
+    if (Array.isArray(content)) {
+      return content.map(function (b) {
+        if (typeof b === "string") return b;
+        if (b && typeof b === "object") {
+          if (typeof b.text === "string") return b.text;
+          if (b.type === "image") return "[图片]";
+          if (b.type) return "[" + b.type + "]";
+        }
+        return "";
+      }).filter(Boolean).join("\n");
+    }
+    return content == null ? "" : String(content);
+  }
+  function short(text, n) {
+    var s = String(text || "").replace(/\s+/g, " ").trim();
+    return s.length > n ? s.slice(0, n) + "…" : (s || "(空消息)");
+  }
+  function fmtTime(iso) {
+    if (!iso) return "";
+    var d = new Date(iso);
+    return isNaN(d.getTime()) ? iso : d.toLocaleString("zh-CN", { hour12: false });
+  }
+
+  function request(method, path, body) {
+    setStatus("请求中…", "");
+    var opts = { method: method, headers: {} };
+    // 后端 langgraph.json 挂载了 auth.path 且运行在 strict 模式，
+    // LangGraph 自带端点（/threads/*、/assistants/*）一律要 Authorization。
+    // 不带就整片 401，页面表现为「读不到数据」。
+    var tk = token();
+    if (tk) opts.headers["Authorization"] = "Bearer " + tk;
+    if (body !== undefined) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    return fetch(apiBase() + path, opts).then(function (resp) {
+      if (resp.status === 401) {
+        throw new Error("HTTP 401 未授权 —— 后端运行在 strict 模式，请在顶部「访问令牌」填入账号口令后点「登录」");
+      }
+      if (resp.status === 403) {
+        throw new Error("HTTP 403 无权限 —— 当前账号无权访问该资源");
+      }
+      if (!resp.ok) throw new Error("HTTP " + resp.status + " " + resp.statusText);
+      return resp.text();
+    }).then(function (raw) {
+      setStatus("本地 API 已连接", "ok");
+      return raw ? JSON.parse(raw) : null;
+    }).catch(function (err) {
+      setStatus("连接失败：" + err.message, "err");
+      throw err;
+    });
+  }
+
+  /* ---------------- State / messages view ---------------- */
+
+  function loadThreads() {
+    request("POST", "/threads/search", { limit: 100 }).then(function (threads) {
+      threads = threads || [];
+      $("count").textContent = threads.length + " 个";
+      var box = $("threads");
+      if (!threads.length) {
+        box.innerHTML = '<div class="empty">后端还没有 thread。先在 Agent Chat UI 发一条消息，再刷新。</div>';
+        return;
+      }
+      threads.sort(function (a, b) { return (b.created_at || "").localeCompare(a.created_at || ""); });
+      threadMeta = {};
+      threads.forEach(function (t) { threadMeta[t.thread_id] = t; });
+      box.innerHTML = threads.map(function (t) {
+        var msgs = (t.values && t.values.messages) || [];
+        var preview = msgs.length ? short(textOf(msgs[0].content), 60) : "(无消息)";
+        return '<div class="thread' + (t.thread_id === currentId ? " active" : "") + '" data-id="' + esc(t.thread_id) + '">' +
+          '<div class="thread-id">' + esc(t.thread_id.slice(0, 8)) + '…' + esc(t.thread_id.slice(-4)) + '</div>' +
+          '<div class="thread-meta">' + msgs.length + ' 条消息 · ' + esc(fmtTime(t.created_at)) + ' · ' + esc(t.status || "") + '</div>' +
+          '<div class="thread-preview">' + esc(preview) + '</div></div>';
+      }).join("");
+      Array.prototype.forEach.call(box.querySelectorAll(".thread"), function (el) {
+        el.addEventListener("click", function () { selectThread(el.getAttribute("data-id")); });
+      });
+    }).catch(function () {
+      $("count").textContent = "";
+      $("threads").innerHTML = '<div class="empty">读取失败。确认后端已启动、地址正确。</div>';
+    });
+  }
+
+  function selectThread(id) {
+    currentId = id;
+    Array.prototype.forEach.call(document.querySelectorAll(".thread"), function (el) {
+      el.classList.toggle("active", el.getAttribute("data-id") === id);
+    });
+    $("selected").textContent = id.slice(0, 8) + "…";
+    $("detail").innerHTML = '<div class="empty">读取 state 中…</div>';
+    request("GET", "/threads/" + encodeURIComponent(id) + "/state").then(function (state) {
+      currentState = state || {};
+      renderState(id, currentState);
+      if (currentView === "graph") renderGraph();
+    }).catch(function (err) {
+      $("detail").innerHTML = '<div class="empty">读取失败：' + esc(err.message) + '</div>';
+    });
+  }
+
+  function renderState(id, state) {
+    var values = state.values || {};
+    var messages = values.messages || [];
+    var meta = threadMeta[id] || {};
+    var trace = values.trace || [];
+    var facts = [
+      ["thread_id", id],
+      ["消息数", messages.length],
+      ["状态", meta.status || state.status || "—"],
+      ["下一步", (state.next && state.next.length) ? state.next.join(", ") : "—"],
+      ["trace 步数", trace.length],
+      ["中断点", state.interrupts && Object.keys(state.interrupts).length ? Object.keys(state.interrupts).join(", ") : "无"]
+    ];
+    var html = '<div class="hint">验收口径：下方消息与 Agent Chat UI 界面看到的一致 → 同一个 thread 的完整 state 确实落在本地后端（无需 Studio / LangSmith key）。</div>';
+    html += '<div class="facts">' + facts.map(function (f) {
+      return '<span class="fact"><b>' + esc(f[0]) + '</b>' + esc(f[1]) + '</span>';
+    }).join("") + '</div>';
+    if (trace.length) {
+      html += '<details><summary>执行轨迹 trace（' + trace.length + ' 步）</summary><pre class="raw">' +
+        esc(trace.map(function (t, i) { return String(i + 1).padStart(2, "0") + "  " + t; }).join("\n")) + '</pre></details>';
+    }
+    if (!messages.length) {
+      html += '<div class="empty">该 thread 的 state 里没有 messages。</div>';
+    }
+    messages.forEach(function (m, i) {
+      var type = m.type || "?";
+      var cls = ({ human: "human", user: "human", ai: "ai", assistant: "ai", tool: "tool", system: "system" })[type] || "";
+      var body = esc(textOf(m.content));
+      if (m.tool_calls && m.tool_calls.length) {
+        body += "\n\n[tool_calls] " + esc(JSON.stringify(m.tool_calls, null, 2));
+      }
+      html += '<div class="msg ' + cls + '"><div class="msg-head"><span>[' + String(i + 1).padStart(2, "0") + '] ' + esc(type) +
+        '</span><span>' + esc((m.id || "").slice(0, 18)) + '</span></div><div class="msg-body">' + (body || "(空内容)") + '</div></div>';
+    });
+    html += '<details><summary>查看原始 JSON（完整 state，含 metadata / next / tasks）</summary><pre class="raw">' +
+      esc(JSON.stringify(state, null, 2)) + '</pre></details>';
+    $("detail").innerHTML = html;
+  }
+
+  /* ---------------- Graph view ---------------- */
+
+  function loadGraphList() {
+    return request("POST", "/assistants/search", { limit: 100 }).then(function (list) {
+      graphList = list || [];
+      var sel = $("graph-sel");
+      // langgraph.json 现在注册两张图：order_review（审单主图）与 agent（1 节点演示图）。
+      // 标注清楚，避免误选演示图后以为「主图只有一个节点」。
+      sel.innerHTML = graphList.map(function (g) {
+        var gid = g.graph_id || g.name || g.assistant_id;
+        var label = (gid === "order_review") ? "order_review（审单主图）"
+                  : (gid === "agent" ? "agent（演示图·单节点）" : gid);
+        return '<option value="' + esc(g.assistant_id) + '">' + esc(label) + '</option>';
+      }).join("");
+      var pref = null;
+      graphList.forEach(function (g) { if (g.graph_id === "order_review") pref = g; });
+      if (!pref && graphList.length) pref = graphList[0];
+      if (pref) sel.value = pref.assistant_id;
+    });
+  }
+
+  // Node id from a trace entry like "perceive:ok#2" / "understand#1" / "gate:approved".
+  function traceNode(entry) {
+    return String(entry || "").split(":")[0].split("#")[0];
+  }
+
+  // Layered layout: BFS shortest depth from __start__, then longest-path refine on
+  // forward edges only (edges whose BFS depth strictly increases) -> no cycle blow-up.
+  function layout(nodes, edges) {
+    var ids = nodes.map(function (n) { return n.id; });
+    var inSet = {}; ids.forEach(function (id) { inSet[id] = true; });
+    var out = {}; ids.forEach(function (id) { out[id] = []; });
+    edges.forEach(function (e) {
+      if (inSet[e.source] && inSet[e.target]) out[e.source].push(e.target);
+    });
+
+    var depth = {}; ids.forEach(function (id) { depth[id] = null; });
+    depth["__start__"] = 0;
+    var queue = ["__start__"];
+    while (queue.length) {
+      var u = queue.shift();
+      (out[u] || []).forEach(function (v) {
+        if (v === u) return;
+        if (depth[v] === null) { depth[v] = depth[u] + 1; queue.push(v); }
+      });
+    }
+    ids.forEach(function (id) { if (depth[id] === null) depth[id] = 1; });
+
+    // longest path over strictly-forward edges, processed by increasing BFS depth
+    var layer = {}; ids.forEach(function (id) { layer[id] = depth[id]; });
+    var order = ids.slice().sort(function (a, b) { return depth[a] - depth[b]; });
+    order.forEach(function (u) {
+      (out[u] || []).forEach(function (v) {
+        if (depth[v] > depth[u] && layer[v] < layer[u] + 1) layer[v] = layer[u] + 1;
+      });
+    });
+    layer["__start__"] = 0;
+    // force terminal node to the last column
+    if (inSet["__end__"]) {
+      var mx = 0;
+      ids.forEach(function (id) { if (id !== "__end__") mx = Math.max(mx, layer[id]); });
+      layer["__end__"] = mx + 1;
+    }
+
+    var groups = {};
+    ids.forEach(function (id) { (groups[layer[id]] = groups[layer[id]] || []).push(id); });
+    var cols = Object.keys(groups).map(Number).sort(function (a, b) { return a - b; });
+    var maxRows = 1;
+    cols.forEach(function (c) { maxRows = Math.max(maxRows, groups[c].length); });
+
+    var pos = {};
+    cols.forEach(function (c) {
+      var arr = groups[c];
+      arr.forEach(function (id, i) {
+        var row = (arr.length === 1) ? Math.floor(maxRows / 2) : i;
+        pos[id] = {
+          col: c, row: row,
+          x: PAD + c * COL_W + COL_W / 2,
+          y: PAD + row * ROW_H + ROW_H / 2
+        };
+      });
+    });
+    return {
+      pos: pos, ids: ids, edges: edges,
+      W: PAD * 2 + cols.length * COL_W,
+      H: PAD * 2 + maxRows * ROW_H
+    };
+  }
+
+  function edgePath(p1, p2, kind) {
+    var halfW = NODE_W / 2, halfH = NODE_H / 2;
+    if (kind === "self") {
+      var x = p1.x, y = p1.y - halfH;
+      return "M " + (x + 26) + " " + y +
+             " C " + (x + 78) + " " + (y - 52) + " " + (x - 52) + " " + (y - 52) + " " + (x - 26) + " " + y;
+    }
+    if (kind === "same") {
+      var sy = p1.y + halfH, ty = p2.y + halfH;
+      return "M " + p1.x + " " + sy + " C " + p1.x + " " + (sy + 60) + " " + p2.x + " " + (ty + 60) + " " + p2.x + " " + ty;
+    }
+    if (kind === "back") {
+      var bx = Math.max(p1.x, p2.x) + halfW + 44;
+      return "M " + (p1.x + halfW) + " " + p1.y +
+             " C " + bx + " " + p1.y + " " + bx + " " + p2.y + " " + (p2.x + halfW) + " " + p2.y;
+    }
+    var sx = p1.x + halfW, tx = p2.x - halfW, mx = (sx + tx) / 2;
+    return "M " + sx + " " + p1.y + " C " + mx + " " + p1.y + " " + mx + " " + p2.y + " " + tx + " " + p2.y;
+  }
+
+  function renderGraph() {
+    var aid = $("graph-sel").value;
+    if (!aid) return;
+    $("graph-box").innerHTML = '<div class="empty">读取图结构中…</div>';
+    // xray=1 展开子图：顶层只看得见感知 perceive 这一个节点，
+    // 展开后能看到登记/分类/解析/校验/反馈/齐套确认/确认播报 七步子图。
+    var q = $("xray") && $("xray").checked ? "?xray=1" : "";
+    request("GET", "/assistants/" + encodeURIComponent(aid) + "/graph" + q).then(function (g) {
+      var nodes = g.nodes || [], edges = g.edges || [];
+      var L = layout(nodes, edges);
+      var useHl = $("hl-trace").checked && currentState && currentState.values;
+      var visited = {}, walking = {}, cur = {};
+      if (useHl) {
+        var tr = currentState.values.trace || [];
+        tr.forEach(function (t) { visited[traceNode(t)] = true; });
+        for (var i = 0; i < tr.length - 1; i++) {
+          walking[traceNode(tr[i]) + ">" + traceNode(tr[i + 1])] = true;
+        }
+        (currentState.next || []).forEach(function (n) { cur[traceNode(n)] = true; });
+      }
+
+      var s = [];
+      s.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + L.W + '" height="' + L.H + '" viewBox="0 0 ' + L.W + ' ' + L.H + '">');
+      s.push('<defs>' +
+        '<marker id="arw" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L10,4 L0,8 z" fill="#94a3b8"/></marker>' +
+        '<marker id="arwc" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L10,4 L0,8 z" fill="#a56a00"/></marker>' +
+        '<marker id="arww" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L10,4 L0,8 z" fill="#0f8a5f"/></marker>' +
+        '</defs>');
+
+      // edges
+      edges.forEach(function (e) {
+        var a = L.pos[e.source], b = L.pos[e.target];
+        if (!a || !b) return;
+        var kind = "fwd";
+        if (e.source === e.target) kind = "self";
+        else if (b.col === a.col) kind = "same";
+        else if (b.col < a.col) kind = "back";
+        var d = edgePath(a, b, kind);
+        var key = e.source + ">" + e.target;
+        var isWalk = !!walking[key];
+        var cond = !!e.conditional;
+        var stroke = isWalk ? "#0f8a5f" : (cond ? "#a56a00" : "#94a3b8");
+        var dash = (!isWalk && cond) ? ' stroke-dasharray="6 4"' : "";
+        var marker = isWalk ? "arww" : (cond ? "arwc" : "arw");
+        var width = isWalk ? 3 : 1.6;
+        s.push('<path d="' + d + '" fill="none" stroke="' + stroke + '" stroke-width="' + width +
+          '" marker-end="url(#' + marker + ')"' + dash + ' opacity="' + (isWalk ? 1 : 0.85) + '"/>');
+      });
+
+      // nodes
+      nodes.forEach(function (n) {
+        var p = L.pos[n.id];
+        if (!p) return;
+        var isCur = !!cur[n.id], isVis = !!visited[n.id];
+        var fill = isCur ? "#fdecea" : (isVis ? "#e7f7f0" : "#ffffff");
+        var stroke = isCur ? "#c0392b" : (isVis ? "#0f8a5f" : "#94a3b8");
+        var sw = (isCur || isVis) ? 2.6 : 1.6;
+        var cls = isCur ? "cur" : (isVis ? "vis" : "");
+        var term = (n.id === "__start__" || n.id === "__end__");
+        if (term) {
+          s.push('<ellipse cx="' + p.x + '" cy="' + p.y + '" rx="' + (NODE_W / 2) + '" ry="' + (NODE_H / 2) +
+            '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"/>');
+        } else {
+          s.push('<rect x="' + (p.x - NODE_W / 2) + '" y="' + (p.y - NODE_H / 2) + '" width="' + NODE_W +
+            '" height="' + NODE_H + '" rx="9" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"/>');
+        }
+        var tcolor = isCur ? "#c0392b" : (isVis ? "#0f8a5f" : "#1c2434");
+        s.push('<text x="' + p.x + '" y="' + (p.y + 4) + '" text-anchor="middle" font-family="Consolas,monospace" font-size="13" font-weight="600" fill="' + tcolor + '">' + esc(n.id) + '</text>');
+        if (isCur) {
+          s.push('<text x="' + p.x + '" y="' + (p.y - NODE_H / 2 - 7) + '" text-anchor="middle" font-size="10" font-weight="700" fill="#c0392b">当前停靠</text>');
+        }
+      });
+      s.push('</svg>');
+      $("graph-box").innerHTML = s.join("");
+      $("graph-meta").textContent = nodes.length + " 节点 · " + edges.length + " 边" +
+        (useHl ? " · 已高亮当前会话" : "");
+    }).catch(function (err) {
+      $("graph-box").innerHTML = '<div class="empty">读取失败：' + esc(err.message) + '</div>';
+    });
+  }
+
+  function showView(view) {
+    currentView = view;
+    $("view-state").style.display = view === "state" ? "" : "none";
+    $("view-graph").style.display = view === "graph" ? "" : "none";
+    $("tab-state").classList.toggle("active", view === "state");
+    $("tab-graph").classList.toggle("active", view === "graph");
+    if (view === "graph") {
+      if (!graphList.length) loadGraphList().then(renderGraph).catch(function () {});
+      else renderGraph();
+    }
+  }
+
+  $("tab-state").addEventListener("click", function () { showView("state"); });
+  $("tab-graph").addEventListener("click", function () { showView("graph"); });
+  $("graph-sel").addEventListener("change", renderGraph);
+  $("hl-trace").addEventListener("change", renderGraph);
+  $("xray").addEventListener("change", renderGraph);
+  $("btn-graph-refresh").addEventListener("click", function () {
+    loadGraphList().then(renderGraph).catch(function () {});
+  });
+
+  $("btn-check").addEventListener("click", function () {
+    request("GET", "/ok").then(function (r) {
+      setStatus(r && r.ok ? "后端正常：" + apiBase() : "后端返回异常", r && r.ok ? "ok" : "err");
+    }).catch(function () {});
+  });
+
+  // 登录：口令换身份。/auth/login 不在 LangGraph auth 中间件覆盖范围，
+  // 但它自己校验 token，成功即说明口令有效。
+  $("btn-login").addEventListener("click", function () {
+    var v = ($("token").value || "").trim();
+    if (!v) {
+      setStatus("请先在「访问令牌」填入账号口令", "err");
+      return;
+    }
+    request("POST", "/auth/login", { token: v }).then(function (r) {
+      if (r && r.ok && r.user) {
+        saveToken(v);
+        $("token").value = v;
+        setStatus("已登录：" + (r.user.name || r.user.user_id) + "（" + (r.user.role || "") + "）", "ok");
+        loadThreads();
+      } else {
+        setStatus("登录失败：口令无效", "err");
+      }
+    }).catch(function (err) {
+      setStatus("登录失败：" + err.message, "err");
+    });
+  });
+  $("token").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") $("btn-login").click();
+  });
+
+  $("btn-refresh").addEventListener("click", loadThreads);
+  apiInput.addEventListener("keydown", function (e) { if (e.key === "Enter") loadThreads(); });
+
+  var params = new URLSearchParams(location.search);
+  if (params.get("threadId")) {
+    currentId = params.get("threadId");
+    loadThreads();
+    selectThread(currentId);
+  } else {
+    // 先探 /auth/mode：strict 需要令牌，local 免登录。
+    // 少了这一步，页面在 strict 下会直接一片 401，看不出是「缺令牌」还是「后端没起」。
+    request("GET", "/auth/mode").then(function (m) {
+      var tk = token();
+      if (m && m.login_required && !tk) {
+        setStatus("后端为 strict 模式：请填入访问令牌后点「登录」", "err");
+        $("token").focus();
+        return;
+      }
+      if (m && m.login_required && tk) {
+        $("token").value = tk;
+        setStatus("已带上历史令牌，正在加载…", "");
+      }
+      request("GET", "/ok").then(function (r) {
+        setStatus(r && r.ok ? "后端正常 · 点刷新加载会话" : "后端返回异常", r && r.ok ? "ok" : "err");
+        loadThreads();
+      }).catch(function () {});
+    }).catch(function () {
+      // /auth/mode 也打不开：后端没起或地址不对
+      request("GET", "/ok").then(function (r) {
+        setStatus(r && r.ok ? "后端正常 · 点刷新加载会话" : "后端返回异常", r && r.ok ? "ok" : "err");
+        loadThreads();
+      }).catch(function () {});
+    });
+  }
+})();
+</script>
+</body>
+</html>
