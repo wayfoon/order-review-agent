@@ -32,6 +32,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
 from agent import db
+from agent.llm_client import explain_decision, explain_supplement
 from agent.review_defs import (
     ACTION_LABELS,
     BUSINESS_ROLES,
@@ -284,7 +285,7 @@ def _cross_check(state: GraphState) -> list[dict]:
         })
 
     # C4-001 账期区间：账期 = 到期日 − 签订日。
-    # 区间取默认值 [30, 180] 天（用户 2026-11-26 定：按默认值，不逐单讨论）。
+    # 区间取默认值 [30, 180] 天。
     # 账期过短没有回款空间，过长超出产品覆盖能力 —— 两种都要人工看一眼。
     sign = _as_date(contract.get("sign_date"))
     if sign and due:
@@ -305,7 +306,7 @@ def _cross_check(state: GraphState) -> list[dict]:
             "detail": "缺合同签订日或到期日，未比对",
         })
 
-    # C5-001 重复融资查重：**按发票号**（用户 2026-11-26 定口径）。
+    # C5-001 重复融资查重：**按发票号**。
     # 同一张发票号在别的任务里已经走过审单 = 同一笔应收账款被融了两次。
     dup = _find_duplicate_invoice(state, invoice.get("invoice_no"))
     if invoice.get("invoice_no"):
@@ -411,6 +412,14 @@ def _config_thread_id(config) -> str:
         return (config or {}).get("configurable", {}).get("thread_id") or ""
     except Exception:                                  # noqa: BLE001
         return ""
+
+
+def _config_meta(config) -> dict:
+    """从 RunnableConfig 取 thread metadata（含 rerun/supplement 开轮时写入的 trigger）。"""
+    try:
+        return (config or {}).get("configurable", {}).get("metadata") or {}
+    except Exception:                                  # noqa: BLE001
+        return {}
 
 
 def node_intake(state: GraphState, config: RunnableConfig) -> dict:
@@ -538,8 +547,8 @@ def node_intake(state: GraphState, config: RunnableConfig) -> dict:
     # 库不可用不能阻断受理，但必须留痕：否则任务主表停在 draft、流程照样跑完，
     # 前端与审计都看不到任何异常。两个写入分开记，便于定位是哪一步失败。
     status_notes: list[str] = []
+    tid = _config_thread_id(config)
     try:
-        tid = _config_thread_id(config)
         if tid:
             db.claim_active_thread(run_id, tid)
     except Exception as exc:                               # noqa: BLE001
@@ -549,12 +558,34 @@ def node_intake(state: GraphState, config: RunnableConfig) -> dict:
     except Exception as exc:                               # noqa: BLE001
         status_notes.append(f"任务状态推进失败：{exc}")
 
+    # 开轮即建：受理时就落本轮快照行（running + started_at + last_node）。
+    # 这样卡在齐套确认/对齐复核/审批门时，业务库直接可查「本轮停在哪」，
+    # 不必翻 checkpoint pickle。轮号不在这里推进——node_validate 才是推进点。
+    round_no = 0
+    try:
+        meta = _config_meta(config)
+        # 演示场景/老 checkpoint 续办可能还没建任务主表行；快照有外键，
+        # 先幂等补建（已存在的任务只读取，不改已锁定的产品/版本）。
+        db.ensure_task(run_id, org_id=state.get("org_id") or "ORG-BYTTER-001")
+        snap_round = db.open_round(
+            run_id,
+            thread_id=tid,
+            trigger=meta.get("trigger") or state.get("rerun_trigger") or "initial",
+            reason=meta.get("reason") or state.get("rerun_reason") or "",
+            material_ids=[d.get("material_id") for d in docs if d.get("material_id")],
+        )
+        round_no = int(snap_round.get("round_no") or 0)
+    except Exception as exc:                               # noqa: BLE001
+        status_notes.append(f"轮次快照开轮失败：{exc}")
+        round_no = state.get("check_round") or 1
+
     out = {
         "docs": docs,                                     # 必须返回，下一步要用
         "uploads": [],                                    # 本轮消费掉，避免下一轮重复建 doc
         "intent": "review",
         "scenario": scenario,
         "run_id": run_id,
+        "check_round": round_no,
         "flow_version": state.get("flow_version") or "order_review@v3",
         "rulebase_version": RULEBASE_VERSION,
         "trace": [_nid("intake")],
@@ -574,7 +605,7 @@ def node_intake(state: GraphState, config: RunnableConfig) -> dict:
             # 感知子图的回写字段也要清：分类转人工的分支不会写 report/completeness，
             # 留着上一单的值会让归档快照显示上一单的齐套结论。
             "report": {}, "completeness": {}, "checklist": [],
-            "check_result": [], "check_round": 0, "material_fields": {},
+            "check_result": [], "check_round": round_no, "material_fields": {},
             "parse_skipped": [], "classify_rounds": {},
             "verdict": "UNREVIEWED", "pending_actions": [], "gaps": [],
             "loops": {}, "repair_round": 0, "repair_target": "",
@@ -660,7 +691,7 @@ def node_understand(state: GraphState, config: RunnableConfig) -> dict:
     取证为什么拆出去：一旦有回补环，`decide → repair → fetch → decide` 会被反复走，
     并进理解层会导致「只补一个中登状态」却把整段 OCR 与抽取重跑一遍。
 
-    **本节点现在是语义对齐的宿主**（用户 2026-11-26 定稿）：
+    **本节点现在是语义对齐的宿主**：
       · 真正的对齐工作跑在「理解对齐」子图里（装载→规则→语义→LLM→裁决）；
       · 子图只产事实，**不下业务结论** —— 金额超没超、日期过没过归规则引擎；
       · 裁决出冲突或置信不足时，**在父图侧**挂起人工复核。
@@ -965,6 +996,15 @@ def node_decide(state: GraphState) -> dict:
                     f" · {a.get('channel') or a.get('scope') or a.get('ref') or '—'}"
                     for a in actions]
 
+    # LLM 只把确定性结论翻成人话，不改 verdict / hit_rules / gaps。
+    # 总开关关闭或调用失败时返回 None，节点播报退化为纯规则版。
+    trace = [f"{_nid('decide')}:{verdict}"]
+    explanation = explain_decision(verdict, hit, gaps, state.get("consistency"))
+    if explanation:
+        bullets.append("规则结论解读（LLM，仅供参考）：")
+        bullets.append(f"    {explanation}")
+        trace.append("llm:decision_explain")
+
     body = [_step_md(_node_title("decide"), _verdict_head(verdict), bullets), ""]
     if verdict == "PASS":
         body += ["", f"下一步：进入**{_node_title('gate')}**节点，人工确认后执行写操作。"]
@@ -975,7 +1015,7 @@ def node_decide(state: GraphState) -> dict:
 
     return {"decision": result, "verdict": verdict,
             "gaps": gaps, "pending_actions": actions,
-            "trace": [f"{_nid('decide')}:{verdict}"],
+            "trace": trace,
             "messages": [AIMessage(content="\n".join(body))]}
 
 
@@ -1184,58 +1224,111 @@ def node_execute(state: GraphState) -> dict:
             "messages": [AIMessage(content="\n".join(body))]}
 
 
-def node_supplement(state: GraphState) -> dict:
-    """补件：挂起等补件，不重头审。缺口来自感知层齐套闸门（gaps）。"""
-    material_gaps = [g for g in state.get("gaps", []) if g.get("type") == "MATERIAL"]
-    reason = ",".join(g.get("label") or g.get("code", "?")
-                      for g in material_gaps) or "missing_material"
+def node_supplement(state: GraphState, config: RunnableConfig) -> dict:
+    """补件：挂起等客户补传，不重头审、不落终态。
 
-    # 缺口明细：首列与说明都用中文标签，内部编码只留在 trace 里
+    修正：材料无法识别/齐套表一项都没匹配上时，原来走
+    manual → archive，客户看到「流程结束」且任务已归档，不能再传文件。
+    现在缺口统一落这里：逐项说明要补什么，任务置 supplement（非终态），
+    并释放并发闸，客户既能在本会话补传，也能走补件重审接口开新轮。
+    """
+    gaps = state.get("gaps") or []
+    reason = ",".join(g.get("label") or g.get("code", "?")
+                      for g in gaps) or "missing_material"
+
+    # 缺口明细：上传材料连类型都识别不出时单列一行，说清客户该怎么做
     rows = []
-    for g in material_gaps:
+    if any(g.get("code") == "CLASSIFY" for g in gaps):
+        rows.append(["上传材料无法识别",
+                     "文件名未命中材料类型、正文也无法判定；请按材料类型规范命名"
+                     "（如「XX合同」「XX发票」）后重新上传"])
+    for g in gaps:
+        if g.get("code") == "CLASSIFY":
+            continue
         label = g.get("label") or g.get("code", "?")
-        hint = g.get("hint") or label
-        rows.append([label, hint])
+        rows.append([label, g.get("hint") or label])
     if not rows:
         rows = [["材料不齐套", "必传材料缺失或无效"]]
 
+    # LLM 只优化补件说明的表达，不增删缺口；关闭/失败时退回纯规则文案。
+    advice = explain_supplement(gaps)
+    extra_trace = ["llm:supplement_advice"] if advice else []
+
     body = [_step_md(_node_title("supplement"), "⚠️ 待补交材料", [
-        "本单因材料不齐套挂起，**未审结**。",
+        "本单因材料不齐套挂起，**未审结**，不会生成归档快照。",
     ]), "",
         _md_table(["缺口项", "说明"], rows),
         "",
-        "请按上方**齐套清单**补传缺失材料后重新提交，已上传的有效材料会保留。"]
+        "请继续在本会话上传缺失材料，文件名请带上材料类型关键词；"
+        "已上传的有效材料会保留，补传后自动重新核对齐套。"]
+    if advice:
+        body += ["", f"补件建议（LLM，仅供参考）：{advice}"]
+
+    # 非终态 + 释放并发闸：本轮已 END，不能占着 active_thread_id
+    # （否则补件重审接口会因 BUSY 409 被拒）。失败不阻断播报，只留 trace。
+    notes: list[str] = []
+    task_id = state.get("run_id") or ""
+    if task_id:
+        try:
+            db.set_task_status(task_id, "supplement")
+            db.set_round_progress(task_id, thread_id=_config_thread_id(config),
+                                  status="supplement", last_node=_nid("supplement"))
+        except Exception as exc:                          # noqa: BLE001
+            notes.append(f"状态写入降级：{exc}")
+        try:
+            db.release_active_thread(task_id, _config_thread_id(config))
+        except Exception as exc:                          # noqa: BLE001
+            notes.append(f"并发闸释放失败：{exc}")
 
     return {
-        "verdict": "UNREVIEWED",   # 补件是未审终态，不继承上一单结论
-        "trace": [f"{_nid('supplement')}:{reason}"],
+        "verdict": "UNREVIEWED",   # 补件是未审挂起，不继承上一单结论
+        "trace": [f"{_nid('supplement')}:{reason}"] + extra_trace + notes,
         "messages": [AIMessage(content="\n".join(body))],
     }
 
 
-def node_manual(state: GraphState) -> dict:
-    """转人工：材料无效/待确认/低置信，落未审。缺口来自感知层闸门。"""
-    material_gaps = [g for g in state.get("gaps", []) if g.get("type") == "MATERIAL"]
+def node_manual(state: GraphState, config: RunnableConfig) -> dict:
+    """转人工：要素置信度/对齐冲突等非材料问题，挂起等人判定，不归档。
+
+     修正：原来 manual → archive 会把「未审结」直接落归档快照并播报
+    「流程结束」，人工还没介入任务就成终态了。现在转人工也是挂起态：置 manual、
+    释放并发闸，人工在同一会话继续处理即可。
+    """
+    gaps = state.get("gaps") or []
     reason = ",".join(g.get("label") or g.get("code", "?")
-                      for g in material_gaps) or "low_confidence"
+                      for g in gaps) or "low_confidence"
 
     rows = []
-    for g in material_gaps:
+    for g in gaps:
         label = g.get("label") or g.get("code", "?")
         rows.append([label, g.get("hint") or label])
     if not rows:
         rows = [["要素置信度", "要素置信度不足，需人工判定"]]
 
     body = [_step_md(_node_title("manual"), "⚠️ 需人工介入", [
-        "本单因材料或要素无法自动判定，转人工处理，**未审结**。",
+        "本单因要素或对齐结果无法自动判定，转人工处理，**未审结**。",
     ]), "",
         _md_table(["原因", "说明"], rows),
         "",
-        "请人工核对后在本单上继续处理。"]
+        "请人工核对后在本单上继续处理；未审结前不生成归档快照。"]
+
+    notes: list[str] = []
+    task_id = state.get("run_id") or ""
+    if task_id:
+        try:
+            db.set_task_status(task_id, "manual")
+            db.set_round_progress(task_id, thread_id=_config_thread_id(config),
+                                  status="manual", last_node=_nid("manual"))
+        except Exception as exc:                          # noqa: BLE001
+            notes.append(f"状态写入降级：{exc}")
+        try:
+            db.release_active_thread(task_id, _config_thread_id(config))
+        except Exception as exc:                          # noqa: BLE001
+            notes.append(f"并发闸释放失败：{exc}")
 
     return {
         "verdict": "UNREVIEWED",
-        "trace": [f"{_nid('manual')}:{reason}"],
+        "trace": [f"{_nid('manual')}:{reason}"] + notes,
         "messages": [AIMessage(content="\n".join(body))],
     }
 

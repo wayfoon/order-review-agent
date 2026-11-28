@@ -14,6 +14,16 @@
   · 结构化输出失败时返回 None 而不是抛异常 —— 语义层缺证据就缺证据，
     不该让整条审单流程挂掉。
 
+**多模型支持**：
+  · 绝大多数国内外厂商都提供 OpenAI 兼容端点，统一走 ChatOpenAI，
+    不新增强制依赖；`LLM_PROVIDER` 选预设，一行切换厂商；
+  · 预设覆盖 deepseek / openai / qwen / glm / doubao / kimi / gemini /
+    groq / mistral / openrouter / ollama / azure / claude（原生 Messages API）；
+  · Claude 原生协议需要可选依赖 `langchain-anthropic`，未安装时记日志降级；
+    也可以走 `LLM_PROVIDER=openrouter` 用 OpenRouter 打 Claude；
+  · 任何未列出的兼容端点，用 `LLM_PROVIDER=custom` + `LLM_BASE_URL` 三个变量直配；
+  · 老配置（OPENAI_API_KEY / OPENAI_BASE_URL / MODEL_NAME）原样兼容，不改也能跑。
+
 **LLM 在本项目里的边界**（很重要）：
   · 理解层用 LLM 做**关系推理**（谁是谁、说的是不是同一件事）；
   · LLM **不修改**感知层已读出的字段值 —— 原始抽取值永远不动；
@@ -56,6 +66,97 @@ def _load_env_file() -> None:
 
 
 _load_env_file()
+
+# ==========================================================================
+# 多厂商端点预设
+# ==========================================================================
+# provider -> (默认 base_url, 默认模型, 密钥环境变量, 协议)
+#   openai    = OpenAI 兼容协议（国内外绝大多数厂商都提供，主路径）
+#   anthropic = Anthropic 原生 Messages API（可选依赖 langchain-anthropic）
+#   azure     = Azure OpenAI 专用参数
+PROVIDER_PRESETS: dict[str, tuple[str, str, str, str]] = {
+    "auto":       ("",                                                        "",                        "OPENAI_API_KEY",    "openai"),
+    "deepseek":   ("https://api.deepseek.com",                                "deepseek-chat",           "DEEPSEEK_API_KEY",  "openai"),
+    "openai":     ("https://api.openai.com/v1",                               "gpt-4o-mini",             "OPENAI_API_KEY",    "openai"),
+    "qwen":       ("https://dashscope.aliyuncs.com/compatible-mode/v1",       "qwen-plus",               "DASHSCOPE_API_KEY", "openai"),
+    "glm":        ("https://open.bigmodel.cn/api/paas/v4",                    "glm-4-flash",             "ZHIPU_API_KEY",     "openai"),
+    "doubao":     ("https://ark.cn-beijing.volces.com/api/v3",                "doubao-pro-32k",          "ARK_API_KEY",       "openai"),
+    "kimi":       ("https://api.moonshot.cn/v1",                              "moonshot-v1-8k",          "MOONSHOT_API_KEY",  "openai"),
+    "gemini":     ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.0-flash",        "GEMINI_API_KEY",    "openai"),
+    "groq":       ("https://api.groq.com/openai/v1",                          "llama-3.3-70b-versatile", "GROQ_API_KEY",      "openai"),
+    "mistral":    ("https://api.mistral.ai/v1",                               "mistral-small-latest",    "MISTRAL_API_KEY",   "openai"),
+    "openrouter": ("https://openrouter.ai/api/v1",                            "openai/gpt-4o-mini",      "OPENROUTER_API_KEY","openai"),
+    "ollama":     ("http://localhost:11434/v1",                               "qwen2.5:7b",              "",                  "openai"),
+    "azure":      ("",                                                        "",                        "AZURE_OPENAI_API_KEY", "azure"),
+    "claude":     ("",                                                        "claude-sonnet-4-5",       "ANTHROPIC_API_KEY", "anthropic"),
+    "custom":     ("",                                                        "",                        "",                  "openai"),
+}
+
+# 常见别名，避免用户记不住厂商编码
+_PROVIDER_ALIASES = {
+    "dashscope": "qwen", "tongyi": "qwen", "zhipu": "glm", "bigmodel": "glm",
+    "moonshot": "kimi", "ark": "doubao", "volcengine": "doubao",
+    "google": "gemini", "anthropic": "claude", "azure-openai": "azure",
+}
+
+
+def _resolve_llm_config() -> dict:
+    """解析本次调用的 provider / base_url / model / key / 协议。
+
+    优先级：`LLM_*` 显式覆盖 > provider 预设 > 老 `OPENAI_*` 变量 > 预设默认值。
+    `LLM_PROVIDER` 没配时走 `auto`，完全沿用老配置（OPENAI_BASE_URL + MODEL_NAME），
+    老 .env 一个字不用改。未识别的 provider 按 custom 兼容端点处理，不静默改投别家。
+    """
+    provider = os.getenv("LLM_PROVIDER", "").strip().lower()
+    provider = _PROVIDER_ALIASES.get(provider, provider)
+    preset = PROVIDER_PRESETS.get(provider)
+    if preset is None:
+        provider = "custom"
+        preset = PROVIDER_PRESETS["custom"]
+    base_default, model_default, key_env, protocol = preset
+
+    base_url = (os.getenv("LLM_BASE_URL")
+                or (os.getenv("AZURE_OPENAI_ENDPOINT") if protocol == "azure" else "")
+                or os.getenv("OPENAI_BASE_URL") or base_default or "").strip()
+    model = (os.getenv("LLM_MODEL")
+             or (os.getenv("AZURE_OPENAI_DEPLOYMENT") if protocol == "azure" else "")
+             or os.getenv("MODEL_NAME") or model_default or "").strip()
+    api_key = (os.getenv("LLM_API_KEY")
+               or (os.getenv(key_env) if key_env else "")
+               or os.getenv("OPENAI_API_KEY") or "").strip()
+    return {"provider": provider, "base_url": base_url, "model": model,
+            "api_key": api_key, "protocol": protocol,
+            "key_env": key_env or "OPENAI_API_KEY"}
+
+
+def _build_llm(cfg: dict, *, temperature: float):
+    """按协议构造客户端。OpenAI 兼容是主路径，另两个协议按需加载。"""
+    timeout = float(os.getenv("LLM_TIMEOUT_SEC", "60"))
+    if cfg["protocol"] == "azure":
+        from langchain_openai import AzureChatOpenAI
+        return AzureChatOpenAI(
+            azure_endpoint=cfg["base_url"],
+            azure_deployment=cfg["model"],
+            api_version=os.getenv("AZURE_OPENAI_API_VERSION", "2024-10-21"),
+            api_key=cfg["api_key"] or None,
+            temperature=temperature, timeout=timeout, max_retries=2,
+        )
+    if cfg["protocol"] == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+        return ChatAnthropic(
+            model=cfg["model"], anthropic_api_key=cfg["api_key"] or None,
+            base_url=cfg["base_url"] or None,
+            temperature=temperature, timeout=timeout, max_retries=2,
+        )
+    from langchain_openai import ChatOpenAI
+    return ChatOpenAI(
+        model=cfg["model"],
+        base_url=cfg["base_url"] or None,
+        # Ollama 不校验 key，但 OpenAI SDK 要求非空，给个占位值
+        api_key=cfg["api_key"] or ("ollama" if cfg["provider"] == "ollama" else None),
+        temperature=temperature, timeout=timeout, max_retries=2,
+    )
+
 
 # ==========================================================================
 # 调用总开关 + 独立日志
@@ -101,10 +202,16 @@ def _messages_view(messages) -> list[dict]:
 
 
 def _response_text(resp) -> str:
+    """兼容各厂商返回体：纯文本 / dict 块 / 带 .text 的内容块。"""
     content = getattr(resp, "content", resp)
     if isinstance(content, list):
-        return "".join(
-            c.get("text", "") if isinstance(c, dict) else str(c) for c in content)
+        parts = []
+        for c in content:
+            if isinstance(c, dict):
+                parts.append(str(c.get("text") or c.get("content") or ""))
+            else:
+                parts.append(str(getattr(c, "text", c)))
+        return "".join(parts)
     return str(content or "")
 
 
@@ -120,10 +227,12 @@ def _invoke(messages, *, temperature: float, kind: str,
             parse: bool = False, extra: dict | None = None):
     """统一调用入口：开关判定 + 全量日志。返回 None 表示「这层没证据」。"""
     started = time.perf_counter()
+    cfg = _resolve_llm_config()
     base = {
         "kind": kind,
-        "model": os.getenv("MODEL_NAME", "gpt-4o-mini"),
-        "base_url": os.getenv("OPENAI_BASE_URL") or "default",
+        "provider": cfg["provider"],
+        "model": cfg["model"],
+        "base_url": cfg["base_url"] or "default",
         "messages": _messages_view(messages),
     }
     if extra:
@@ -135,15 +244,11 @@ def _invoke(messages, *, temperature: float, kind: str,
         return None
 
     try:
-        from langchain_openai import ChatOpenAI
-        llm = ChatOpenAI(
-            model=base["model"],
-            base_url=os.getenv("OPENAI_BASE_URL") or None,
-            api_key=os.getenv("OPENAI_API_KEY") or None,
-            temperature=temperature,
-            timeout=float(os.getenv("LLM_TIMEOUT_SEC", "60")),
-            max_retries=2,
-        )
+        if not cfg["api_key"] and cfg["provider"] != "ollama":
+            raise ValueError(
+                f"未配置 API Key（provider={cfg['provider']}）；"
+                f"请设置 {cfg['key_env']} 或通用变量 LLM_API_KEY")
+        llm = _build_llm(cfg, temperature=temperature)
         resp = llm.invoke(messages)
         content = _response_text(resp)
         parsed = _extract_json(resp) if parse else None
@@ -154,10 +259,14 @@ def _invoke(messages, *, temperature: float, kind: str,
         })
         return (parsed, resp) if parse else resp
     except Exception as exc:                            # noqa: BLE001
+        error = f"{type(exc).__name__}: {exc}"
+        if cfg["protocol"] == "anthropic" and isinstance(exc, ImportError):
+            error += ("；原生 Claude 需 pip install langchain-anthropic，"
+                      "或改用 LLM_PROVIDER=openrouter 走兼容端点")
         _write_call_log({
             **base, "ok": False, "skipped": False,
             "cost_ms": round((time.perf_counter() - started) * 1000, 1),
-            "error": f"{type(exc).__name__}: {exc}",
+            "error": error,
         })
         return None
 
@@ -218,6 +327,71 @@ def chat_json(system_prompt: str, user_prompt: str,
            HumanMessage(content=user_prompt)]
     result = _invoke(msg, temperature=temperature, kind=kind, parse=True)
     return result[0] if result else None
+
+
+def _explanation_text(data: dict | None, max_chars: int) -> str | None:
+    """从解释类 JSON 里取文本；模型跑偏时返回 None，由调用方跳过这段播报。"""
+    text = str((data or {}).get("explanation") or "").strip()
+    if not text:
+        return None
+    return text[:max_chars]
+
+
+def explain_decision(verdict: str, hit_rules: list[dict] | None = None,
+                     gaps: list[dict] | None = None,
+                     consistency: dict | None = None) -> str | None:
+    """决策层人话解读：只翻译规则引擎已有结论，不改写结论、不新增事实。
+
+    这是第四个真实 LLM 调用点（kind=decision_explain）。调用失败或总开关关闭时
+    返回 None，节点播报照常输出确定性结论——LLM 在这里只是“翻译员”，不是审批人。
+    """
+    facts = {
+        "verdict": verdict,
+        "hit_rules": [{
+            "rule_id": str(h.get("rule_id") or ""),
+            "level": str(h.get("level") or ""),
+            "desc": str(h.get("desc") or h.get("reason") or ""),
+        } for h in (hit_rules or [])[:12]],
+        "gaps": [{
+            "type": str(g.get("type") or g.get("label") or ""),
+            "code": str(g.get("code") or ""),
+            "hint": str(g.get("hint") or ""),
+        } for g in (gaps or [])[:12]],
+        "consistency": consistency or {},
+    }
+    system = (
+        "你是供应链金融审单的结论解释助手。只把规则引擎已经给出的结构化结论"
+        "翻译成客户能看懂的中文，不得改写通过/驳回/未审结论，不得新增材料事实，"
+        "不得给出与规则结论相反的建议。"
+        '严格返回 JSON：{"explanation":"不超过200字的客户可读说明"}。'
+    )
+    user = ("规则引擎结论如下，请只做翻译：\n"
+            + json.dumps(facts, ensure_ascii=False, default=str))
+    data = chat_json(system, user, kind="decision_explain")
+    return _explanation_text(data, 400)
+
+
+def explain_supplement(gaps: list[dict] | None = None) -> str | None:
+    """补件建议：把缺口清单整理成客户能执行的动作说明，不改变缺口本身。
+
+    第五个真实 LLM 调用点（kind=supplement_advice）。模型只做表达优化；
+    要补什么仍由确定性校验结果决定，模型无权增删材料要求。
+    """
+    items = [{
+        "gap": str(g.get("label") or g.get("code") or ""),
+        "code": str(g.get("code") or ""),
+        "hint": str(g.get("hint") or ""),
+    } for g in (gaps or [])[:12]]
+    system = (
+        "你是供应链金融审单的补件引导助手。只依据给出的缺口清单，"
+        "整理一段客户能直接照做的补件说明；不得新增清单之外的材料要求，"
+        "不得承诺审批结果，不得编造材料内容。"
+        '严格返回 JSON：{"explanation":"不超过200字的补件动作说明"}。'
+    )
+    user = ("当前缺口清单如下：\n"
+            + json.dumps(items, ensure_ascii=False, default=str))
+    data = chat_json(system, user, kind="supplement_advice")
+    return _explanation_text(data, 400)
 
 
 def _extract_json(resp) -> dict | None:

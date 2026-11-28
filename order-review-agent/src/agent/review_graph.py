@@ -99,20 +99,22 @@ def route_after_perceive(state: GraphState) -> Literal["understand", "archive", 
     子图也跑完了，清单与齐套结论已整段回写父图。
 
     三种出口：
-      · 有缺口 → 缺件补件 / 无效待确认转人工
+      · 有材料缺口 → 补件挂起（非终态；客户在同一会话补传后继续，不落归档快照）
       · 齐套 + 人点了同意 → 进理解
       · 齐套 + 人点了忽略 → 未审归档
+
+     修正：原来「无效/待确认 → manual → archive」，上传一份无法识别
+    的 PDF 时客户看到齐套表没匹配上文件却直接被判流程结束，且任务已归档无法补件。
+    材料侧问题（缺失/无效/待确认/分类未决）统一走补件；manual 只留给非材料类的
+    人工判定（要素置信度不足、对齐冲突等）。
     """
     gaps = state.get("gaps") or []
     if gaps:
-        # 有缺口：区分缺失（补件）与 无效/待确认（人工）
-        for g in gaps:
-            st = g.get("status") or ""
-            hint = g.get("hint", "")
-            # 优先看结构化 status；老 checkpoint 里没有这个键时退回关键字判断
-            if st in ("待确认", "无效") or (not st and ("待确认" in hint or "无效" in hint)):
-                return "manual"
-        return "supplement"                              # 缺件 → 补件
+        material_gaps = [g for g in gaps
+                         if g.get("type") == "MATERIAL" or g.get("code") == "CLASSIFY"]
+        if material_gaps:
+            return "supplement"                          # 补件：非终态，允许继续上传
+        return "manual"                                  # 非材料类：交人工判定
     # 齐套：能走出子图说明挂起已恢复，按人点的结果放行或未审归档
     last = (state.get("confirmations") or [{}])[-1]
     return "understand" if last.get("approved", True) else "archive"
@@ -227,7 +229,7 @@ def build_graph(checkpointer=None):
                              "archive": _nid("archive")})
     g.add_edge(_nid("execute"), _nid("archive"))
     g.add_edge(_nid("supplement"), END)                 # 挂起等补件，由外部事件重新入图
-    g.add_edge(_nid("manual"), _nid("archive"))
+    g.add_edge(_nid("manual"), END)                     # 挂起等人工，不落归档快照
     g.add_edge(_nid("archive"), END)
 
     return g.compile(checkpointer=checkpointer)

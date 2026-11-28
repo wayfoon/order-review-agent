@@ -73,6 +73,9 @@ test-results/
 # 本机调试遗留的页面快照（apps/web 根下 r0.yml、s1.yml、after-fix.yml 等）
 order-review-ui/apps/web/*.yml
 
+order-review-agent/temp/
+order-review-ui/temp/
+
 # ---------- 环境变量与密钥 ----------
 # 先全排除，再精确放行样例模板
 .env
@@ -91,6 +94,11 @@ id_rsa*
 
 # ---------- 本地归档区 ----------
 bak/
+
+# ---------- 验收 / 自测脚本 ----------
+
+order-review-agent/scripts/*
+!order-review-agent/scripts/gate_timeout_worker.py
 
 # ---------- 日志与临时文件 ----------
 *.log

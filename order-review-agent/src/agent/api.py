@@ -643,6 +643,9 @@ def _sync_prepare_rerun(task_id: str, trigger: str, reason: str,
         "readonly": False, "owner": task.get("org_id") or "",
     })
     tid = new_thread.get("thread_id") or ""
+    # 开轮即建：先落一条 running 行，业务库从这一刻起就能查到「本轮在途」。
+    # 放在抢闸之前——建行失败直接抛 500，不会留下已占闸却无快照的半成品。
+    db.open_round(task_id, new_round, thread_id=tid, trigger=trigger, reason=reason)
     if not db.claim_active_thread(task_id, tid):
         return "", "BUSY", 0
     # 唯一允许从 archived 转出的入口：显式开新一轮，旧轮只读保留。

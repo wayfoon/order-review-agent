@@ -479,8 +479,9 @@ def node_classify(state: PerceptionState) -> dict:
         except Exception:                              # noqa: BLE001
             pass
 
-    # 分类放弃（仍待确认）时，子图会直接结束、不进校验——此时缺口由这里写。
-    # 主图按 gaps 分流：待确认 → 转人工（客户不知道该补什么，得先人工定类型）。
+    # 分类放弃（仍待确认）时，子图不再提前结束——照常走 parse/validate/report
+    # 出完整齐套表；这里把「类型未决」写成缺口，主图据此引导客户补传/规范命名，
+    # 不再让客户看到「转人工 → 流程结束」却不知道该补什么。
     pending = [m for m in updated if m.get("material_type") == "待确认"]
     gaps = []
     if pending:
@@ -1028,7 +1029,12 @@ def node_report(state: PerceptionState) -> dict:
     }
 
     status = comp.get("status") or "不齐套"
-    gaps = _material_gaps(comp) if status != "齐套" else []
+    material_gaps = _material_gaps(comp) if status != "齐套" else []
+    # 分类阶段留下的「类型未决」缺口不能丢：否则客户只看到「合同待确认」，
+    # 不知道根因是上传文件没匹配上任何材料类型。按 code 去重，防 resume 重放重复。
+    classify_gaps = [g for g in (state.get("gaps") or [])
+                     if g.get("code") == "CLASSIFY"]
+    gaps = material_gaps + classify_gaps
 
     # 感知播报：摘要 + 齐套表。
     # 齐套时不发消息——紧接着就是人工卡口，挂起期写入看不到，resume 后还会与
@@ -1225,33 +1231,33 @@ def node_announce(state: PerceptionState) -> dict:
 # 5. 路由函数
 # ============================================================================
 
-def route_after_classify(state: PerceptionState) -> Literal["parse", "classify", "manual"]:
-    """分类后：有「待确认」材料，先重试一次（换模型参数），仍不行则转人工。"""
+def route_after_classify(state: PerceptionState) -> Literal["parse", "classify"]:
+    """分类后：有「待确认」材料，先重试一次；仍识别不出也要走完齐套。
+
+    修正：原来「两次仍待确认 → 直接结束子图转人工」，主图拿到
+    CLASSIFY 缺口就走 manual → archive，客户只看到「流程结束」，齐套表都没出，
+    也补不了件。现在不在这里掐断——让 parse/validate/report 照常跑完：
+      · parse 对「待确认」材料保持待确认，不硬抽要素；
+      · validate 因存在未知材料，把必传项判「待确认/缺失」，出完整齐套表；
+      · 主图按 gaps 统一走补件，客户看得见「哪几项没匹配上、要补什么」。
+    """
     mats = state.get("materials") or []
     if any(m.get("material_type") == "待确认" for m in mats):
         if state.get("classify_rounds", {}).get("classify", 0) < 2:
             return "classify"                        # 环：重分类
-        return "manual"                              # 仍待确认 → 转人工
     return "parse"
 
 
-def route_after_validate(state: PerceptionState) -> Literal["report", "supplement", "manual"]:
-    """校验（齐套性闸门）后的分支：
-      齐套 → 反馈收口；无效/待确认 → 转人工核验；缺失 → 补件。
+def route_after_validate(state: PerceptionState) -> Literal["report", "supplement"]:
+    """校验（齐套性闸门）后的分支：齐套 → 反馈收口；不齐套 → 出清单后补件。
 
-    「待确认」不能走补件：客户不知道该补什么，得先人工定类型。
+     修正：无效/待确认原来是 manual，客户看到「需人工介入」后
+    直奔归档，无法再传文件。材料侧问题一律先过 report 出完整齐套表，
+    再由主图按 gaps 分流到补件——「重传或人工补录」对客户就是补件动作。
+    真正的非材料类人工判定（要素置信度、对齐冲突）仍由理解/决策层触发。
     """
     comp = state.get("completeness") or {}
-    detail = comp.get("detail") or {}
-    if comp.get("status") == "齐套":
-        return "report"
-    if any(v.get("status") == db.CONCL_INVALID for v in detail.values()):
-        return "manual"
-    has_uncertain = any(v.get("status") == db.CONCL_UNCERTAIN for v in detail.values())
-    has_missing = any(v.get("status") == db.CONCL_MISSING for v in detail.values())
-    if has_uncertain and not has_missing:
-        return "manual"
-    return "supplement"
+    return "report" if comp.get("status") == "齐套" else "supplement"
 
 
 def route_after_report(state: PerceptionState) -> Literal["confirm", "end"]:
@@ -1272,11 +1278,11 @@ def build_perception_subgraph():
     """七步流水线子图。作为主图「感知perceive」节点的真子图运行。
 
     拓扑：register → classify → parse → validate → report → confirm → announce → END
-          classify 有环（重分类）；validate 判断齐套/缺失/无效/待确认，
-          但**三条分支都要经过 report**——缺件时也要出完整清单（哪个在、哪个缺），
-          否则审单员只看到一句「不齐套」，不知道该补什么。
+          classify 有环（重分类）；    validate 判断齐套/缺失/无效/待确认，但**两条分支都要经过 report**——
+          不齐套时也要出完整清单（哪个在、哪个没匹配上），否则审单员只看到
+          一句「不齐套」，不知道该补什么。
           report 之后：齐套才进 confirm（人工卡口，清单随 payload 出去），
-          不齐套直接交回主图，主图 route_after_perceive 依据 gaps 决定补件/人工/继续。
+          不齐套直接交回主图，主图 route_after_perceive 依据 gaps 决定补件/继续。
 
     interrupt 在子图里（confirm 节点），所以挂起期父图看不到子图写入——清单靠
     确认卡片的 payload 展示；确认后由 announce 落会话，子图结束再整段回写父图。
@@ -1298,13 +1304,11 @@ def build_perception_subgraph():
     g.add_edge(_nid("register"), _nid("classify"))
     g.add_conditional_edges(_nid("classify"), route_after_classify,
                             {"parse": _nid("parse"),
-                             "classify": _nid("classify"),   # 环：重分类
-                             "manual": END})                  # 待确认 → 交回主图转人工
+                             "classify": _nid("classify")})   # 环：重分类；仍不决也继续出齐套表
     g.add_edge(_nid("parse"), _nid("validate"))
     g.add_conditional_edges(_nid("validate"), route_after_validate,
                             {"report": _nid("report"),
-                             "supplement": _nid("report"),     # 缺失：先出清单，再由主图补件
-                             "manual": _nid("report")})        # 无效/待确认：同样先出清单
+                             "supplement": _nid("report")})    # 不齐套：先出清单，再由主图补件
     g.add_conditional_edges(_nid("report"), route_after_report,
                             {"confirm": _nid("confirm"),       # 齐套 → 人工确认（挂起）
                              "end": END})                      # 不齐套 → 回主图分流
