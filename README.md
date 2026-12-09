@@ -171,3 +171,6 @@ http://localhost:3000/
 ## 七、联系
 
 联系方式：wayfoon
+
+其他开源项目：
+- [机眸智价 PhoneSnap AI Quote](https://github.com/wayfoon/phone-snap-ai-quote.git)

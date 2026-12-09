@@ -32,7 +32,15 @@ NEXT_PUBLIC_ASSISTANT_ID=agent
 
 必须是 `127.0.0.1`，不能写 `localhost`。**不要运行根目录 `pnpm dev`**：它会同时拉起 agents server，抢占后端 2024 端口。
 
-打开 `http://localhost:3000/`，或直达审单工作台：
+打开 `http://localhost:3000/`，先进入首页，在这里选择进入「对话 Agent」或「审单 Agent」：
+
+![新首页](../docs/images/home-entry.png)
+
+后端默认以 `strict` 模式运行，首次打开会进入授权登录界面：
+
+![授权登录界面](../docs/images/auth-login.png)
+
+也可直达审单工作台：
 
 ```text
 http://localhost:3000?assistantId=order_review

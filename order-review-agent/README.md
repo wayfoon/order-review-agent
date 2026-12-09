@@ -15,8 +15,47 @@
 | 感知子图 | 登记 → 分类 → 解析 → 校验 → 反馈 → 齐套确认 → 确认播报 |
 | 理解四层 | 规则对齐（0.90）→ 向量语义 / 本地降级 → LLM 关系推理（0.75）→ 裁决器 |
 
+## 二、流程图 Studio
 
-## 二、快速启动
+审单图与对话图都注册在 LangGraph Server 上，可在 LangSmith Studio 中查看拓扑、展开子图、定位中断节点；本地也提供 `state-viewer.html` 做离线看图。
+
+### 1. 审单主图（一级主流程节点）
+
+通过官方 LangSmith Studio 查看 `order_review` 主图，可见一级主流程节点与中断标记：
+
+![Studio 审单主图](../docs/images/studio-main-graph.png)
+
+### 2. 感知层二级子图
+
+感知 `perceive` 展开后的二级子图，按「登记 → 分类 → 解析 → 校验 → 反馈 → 齐套确认 → 确认播报」推进：
+
+![Studio 感知层二级子图](../docs/images/studio-perceive-subgraph.png)
+
+### 3. 本地静态看图 `state-viewer.html`
+
+不依赖 LangSmith key，双击 `state-viewer.html` 即可查看图结构；图数据实时读取 `/assistants/{id}/graph?xray=1`，不落盘。
+
+![state-viewer 图结构](../docs/images/state-viewer-graph.png)
+
+开启「高亮当前会话路径」后，可按 `values.trace` 与 `next` 叠加显示当前会话走过的节点：
+
+![state-viewer 执行轨迹](../docs/images/state-viewer-highlight.png)
+
+### 4. 审单完整流程图
+
+审单主图的完整走向，包含条件边、齐套确认、补件、转人工、审批门、执行与归档分支：
+
+![审单完整流程图](../docs/images/mermaid-graph.png)
+
+### 5. 对话 Agent 图-最简单的应用
+
+对话 Agent 的 Studio 图只有一个 `chat` 节点，用于验证统一 LLM 客户端、会话持久化与鉴权链路：
+
+![Studio 对话图](../docs/images/studio-chat-graph.png)
+
+> Studio 图用于查看拓扑与中断位置；具体执行路径以 `/threads/{thread_id}/history` 的 `next` 序列为准。
+
+## 三、快速启动
 
 环境：Windows + Python 3.11+ + PowerShell。
 
@@ -63,7 +102,7 @@ Copy-Item .env.example .env
 
 > 鉴权模式在 `config/agent.toml`：`strict`（默认，按 owner 隔离会话）或 `local`（本机演示免登录）。账号表为空时用 `bootstrap_token` 创建管理员；正式交付按客户安全规范处理。
 
-## 三、目录与关键文件
+## 四、目录与关键文件
 
 | 路径 | 作用 |
 |---|---|
@@ -83,6 +122,6 @@ Copy-Item .env.example .env
 
 代码组织：主节点统一放 `review_nodes.py`；二级节点按主节点分文件放 `review_subnodes/`。
 
-## 四、联系方式
+## 五、联系方式
 
 联系方式：wayfoon
